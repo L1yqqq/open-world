@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>The Lantern Atlas — 12 Shrines, 1 Ferry, 0 Roads</title>
+<style>
+html,body{margin:0;height:100%;background:#10231c;overflow:hidden;font-family:Georgia,'Times New Roman',serif}
+canvas{display:block;width:100vw;height:100vh}
+</style></head><body>
+<canvas id="c" width="1280" height="800"></canvas>
+<script>
+'use strict';
+// The Lantern Atlas: an open world with no roads. Cross meadows, pine woods,
+// a river (bridge or ferry) and three villages to light 12 shrines before
+// the long night. WASD/arrows walk, Shift run, E light shrine / board ferry,
+// M opens the atlas map. The dashed route always points to the next shrine.
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const W=1280,H=800,WORLD={w:3600,h:2600};
+const shot=new URLSearchParams(location.search).get('shot')||'';
+let seed=20261224; const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+const rr=(a,b)=>a+rnd()*(b-a);
+// ---- world data -----------------------------------------------------------
+const riverX=y=>1750+Math.sin(y/420)*260+Math.sin(y/137)*60;
+const shrines=[[420,420,'Pinegate'],[1050,300,'Millpond'],[1500,650,'Stonebridge'],[2250,380,'Emberfield'],[3050,520,'Gullwatch'],[3300,1150,'Saltmarsh'],[2600,1350,'Fox Hollow'],[2050,1050,'Ferryman'],[1200,1250,'Bramble'],[480,1500,'Mothwood'],[900,2150,'Low Lantern'],[2750,2150,'Dawnspire']]
+  .map(s=>({x:s[0],y:s[1],name:s[2],lit:false}));
+const villages=[[650,850,'Pinegate Village'],[2450,800,'Emberfield'],[1500,1900,'Low Lantern Town']];
+const landmarks=[[1050,520,'Windmill'],[3220,300,'Lighthouse'],[2050,1050,'Ferry Dock'],[1500,650,'Stone Bridge'],[2750,1900,'Dawnspire Tower'],[480,2050,'Mothwood Gate']];
+const trees=[],rocks=[],flowers=[],houses=[],npcs=[],flies=[];
+for(let i=0;i<520;i++){const x=rr(60,WORLD.w-60),y=rr(60,WORLD.h-60);
+  if(Math.abs(x-riverX(y))>150&&shrines.every(q=>Math.hypot(x-q.x,y-q.y)>170)&&villages.every(v=>Math.hypot(x-v[0],y-v[1])>240))trees.push({x,y,s:rr(.7,1.5),pine:rnd()<.62});}
+for(let i=0;i<220;i++)rocks.push({x:rr(40,WORLD.w-40),y:rr(40,WORLD.h-40),s:rr(.5,1.6)});
+for(let i=0;i<1400;i++)flowers.push({x:rr(30,WORLD.w-30),y:rr(30,WORLD.h-30),c:['#ffd166','#ff8fab','#cdb4db','#fff3b0'][i%4]});
+for(const v of villages)for(let i=0;i<14;i++){const a=i/14*Math.PI*2,d=rr(90,300);
+  houses.push({x:v[0]+Math.cos(a)*d,y:v[1]+Math.sin(a)*d*.7,w:rr(70,110),h:rr(55,80),
+    roof:['#b5523c','#8c5a2b','#5b7a5e','#7a4a6e'][i%4]});}
+for(let i=0;i<26;i++){const v=villages[i%3];npcs.push({x:v[0]+rr(-260,260),y:v[1]+rr(-180,180),
+  a:rr(0,6.28),c:['#e76f51','#2a9d8f','#e9c46a','#9b5de5'][i%4],ph:rr(0,6)});}
+for(let i=0;i<90;i++)flies.push({x:rr(0,WORLD.w),y:rr(0,WORLD.h),ph:rr(0,6)});
+// ---- state ----------------------------------------------------------------
+const P={x:650,y:1010,vx:0,vy:0,face:1,step:0,boat:false};
+const ferry={t:.5,dir:1};
+let lit=0,fireflies=0,mapOpen=false,msg='',msgT=0,dayT=.32,won=false;
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+  if(e.key.toLowerCase()==='m')mapOpen=!mapOpen;
+  if(e.key.toLowerCase()==='e')interact();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+function nextShrine(){return shrines.find(s=>!s.lit)||null}
+function say(t){msg=t;msgT=4}
+function interact(){
+  for(const s of shrines)if(!s.lit&&Math.hypot(P.x-s.x,P.y-s.y)<95){
+    s.lit=true;lit++;say('Shrine of '+s.name+' lit — '+lit+' of 12. The route redraws itself.');
+    if(lit===12){won=true;say('All 12 shrines lit. The Atlas is complete — dawn holds.');}return;}
+  const fx=riverX(1050),fy=1050;
+  if(!P.boat&&Math.hypot(P.x-fx,P.y-fy)<150){P.boat=true;say('Aboard the ferry. Steer with W/S along the river, E to step ashore.');}
+  else if(P.boat){P.boat=false;P.x=riverX(P.y)+(P.x<riverX(P.y)?-190:190);say('Ashore. The ferryman tips his lantern.');}
+}
+// ---- update ---------------------------------------------------------------
+let last=performance.now();
+function update(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+  dayT=(dayT+dt/240)%1; if(msgT>0)msgT-=dt;
+  const sp=(keys.shift?330:205);
+  let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);
+  let dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+  if(P.boat){ferry.t=Math.max(.06,Math.min(.94,ferry.t+dy*dt*.045));
+    P.y=ferry.t*WORLD.h;P.x=riverX(P.y);P.step+=dt*2;}
+  else if(dx||dy){const m=Math.hypot(dx,dy);dx/=m;dy/=m;
+    let nx=P.x+dx*sp*dt,ny=P.y+dy*sp*dt;
+    const onBridge=Math.abs(ny-650)<46&&Math.abs(nx-riverX(650))<300;
+    if(Math.abs(nx-riverX(ny))<105&&!onBridge)nx=P.x; // river blocks on foot
+    P.x=Math.max(40,Math.min(WORLD.w-40,nx));P.y=Math.max(40,Math.min(WORLD.h-40,ny));
+    P.face=dx<0?-1:dx>0?1:P.face;P.step+=dt*(keys.shift?13:9);}
+  for(const n of npcs){n.a+=Math.sin(now/2400+n.ph)*dt*.7;
+    n.x+=Math.cos(n.a)*26*dt;n.y+=Math.sin(n.a)*26*dt;}
+  for(const f of flies)if(Math.hypot(f.x-P.x,f.y-P.y)<46&&!f.got){f.got=true;fireflies++;}
+  draw(now/1000);requestAnimationFrame(update);}
+// ---- drawing helpers ------------------------------------------------------
+function cam(){return{x:Math.max(0,Math.min(WORLD.w-W,P.x-W/2)),
+                       y:Math.max(0,Math.min(WORLD.h-H,P.y-H/2))}}
+function label(x,y,t,size,col){ctx.font='bold '+size+'px Georgia';ctx.textAlign='center';
+  ctx.fillStyle=(col&&col[1]<'8')?'rgba(255,248,225,.88)':'rgba(20,30,20,.55)';const w=ctx.measureText(t).width+16;
+  ctx.beginPath();ctx.roundRect(x-w/2,y-size-6,w,size+13,7);ctx.fill();
+  ctx.fillStyle=col||'#fff7dd';ctx.fillText(t,x,y);}
+function drawTree(x,y,s,pine){ctx.fillStyle='rgba(0,0,0,.18)';
+  ctx.beginPath();ctx.ellipse(x,y+16*s,26*s,8*s,0,0,7);ctx.fill();
+  ctx.fillStyle='#6b4a2f';ctx.fillRect(x-4*s,y,8*s,20*s);
+  if(pine){for(let i=0;i<3;i++){ctx.fillStyle=['#1e5631','#27693d','#2f7d4a'][i];
+    ctx.beginPath();ctx.moveTo(x,y-(74-i*20)*s);
+    ctx.lineTo(x-(34-i*8)*s,y-(8+i*4)*s);ctx.lineTo(x+(34-i*8)*s,y-(8+i*4)*s);
+    ctx.closePath();ctx.fill();}}
+  else{ctx.fillStyle='#3e7d44';ctx.beginPath();ctx.arc(x,y-34*s,30*s,0,7);ctx.fill();
+    ctx.fillStyle='#57a05a';ctx.beginPath();ctx.arc(x-14*s,y-46*s,19*s,0,7);ctx.fill();
+    ctx.fillStyle='#e9c46a';for(let i=0;i<5;i++){ctx.beginPath();
+      ctx.arc(x+Math.sin(i*2.4)*20*s,y-34*s+Math.cos(i*1.7)*16*s,3*s,0,7);ctx.fill();}}}
+function drawHouse(h,x,y){ctx.fillStyle='rgba(0,0,0,.2)';
+  ctx.fillRect(x-h.w/2+5,y-h.h/2+8,h.w,h.h);
+  ctx.fillStyle='#f3e5c8';ctx.fillRect(x-h.w/2,y-h.h/2,h.w,h.h);
+  ctx.fillStyle=h.roof;ctx.beginPath();ctx.moveTo(x-h.w/2-10,y-h.h/2);
+  ctx.lineTo(x,y-h.h/2-38);ctx.lineTo(x+h.w/2+10,y-h.h/2);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#5b3a24';ctx.fillRect(x-9,y+h.h/2-30,18,30);
+  ctx.fillStyle='#ffd166';ctx.fillRect(x-h.w/2+12,y-8,15,15);ctx.fillRect(x+h.w/2-27,y-8,15,15);}
+function drawShrine(s,x,y,t){const glow=s.lit?1:.35+.15*Math.sin(t*2+s.x);
+  const g=ctx.createRadialGradient(x,y-30,4,x,y-30,120);
+  g.addColorStop(0,'rgba(255,196,86,'+(.55*glow)+')');g.addColorStop(1,'rgba(255,196,86,0)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y-30,120,0,7);ctx.fill();
+  ctx.fillStyle='#8d8d84';ctx.fillRect(x-34,y+18,68,12);ctx.fillRect(x-26,y+4,52,14);
+  ctx.fillStyle='#a9a99c';ctx.fillRect(x-7,y-58,14,64);
+  ctx.fillStyle='#7a4a2b';ctx.beginPath();ctx.moveTo(x-40,y-58);ctx.lineTo(x,y-92);
+  ctx.lineTo(x+40,y-58);ctx.closePath();ctx.fill();
+  ctx.fillStyle=s.lit?'#ffdf8e':'#cbbf9e';ctx.beginPath();ctx.arc(x,y-34,13,0,7);ctx.fill();
+  ctx.strokeStyle='#5b3a24';ctx.lineWidth=3;ctx.stroke();
+  if(s.lit){ctx.fillStyle='rgba(255,220,130,.30)';
+    ctx.beginPath();ctx.moveTo(x-6,y-40);ctx.lineTo(x+6,y-40);
+    ctx.lineTo(x+34,y-330);ctx.lineTo(x-34,y-330);ctx.closePath();ctx.fill();}
+  label(x,y+52,(s.lit?'✦ ':'')+s.name+' Shrine',15,s.lit?'#ffe9a8':'#fff7dd');}
+function drawPerson(x,y,c,face,step,hat){const bob=Math.abs(Math.sin(step))*4;
+  ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(x,y+24,17,6,0,0,7);ctx.fill();
+  ctx.fillStyle='#3b2f4a';ctx.fillRect(x-11,y+2-bob,9,22);ctx.fillRect(x+3,y+2-bob,9,22);
+  ctx.fillStyle=c;ctx.beginPath();ctx.roundRect(x-15,y-30-bob,30,36,9);ctx.fill();
+  ctx.fillStyle='#f2c79b';ctx.beginPath();ctx.arc(x,y-44-bob,13,0,7);ctx.fill();
+  if(hat){ctx.fillStyle='#e9c46a';ctx.beginPath();ctx.ellipse(x,y-52-bob,24,7,0,0,7);ctx.fill();
+    ctx.fillRect(x-12,y-66-bob,24,15);}
+  ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(x+face*24,y-16-bob,7,0,7);ctx.fill();
+  ctx.strokeStyle='#7a4a2b';ctx.lineWidth=3;ctx.beginPath();
+  ctx.moveTo(x+face*13,y-26-bob);ctx.lineTo(x+face*24,y-23-bob);ctx.stroke();}
+function draw(t){const c=cam();
+  // meadow with mown patches
+  ctx.fillStyle='#79a85b';ctx.fillRect(0,0,W,H);
+  for(let i=0;i<40;i++){const x=((i*733)%WORLD.w)-c.x,y=((i*389)%WORLD.h)-c.y;
+    ctx.fillStyle=i%2?'rgba(255,255,210,.07)':'rgba(30,80,40,.10)';
+    ctx.beginPath();ctx.ellipse(x,y,240,110,i,0,7);ctx.fill();}
+  // river
+  ctx.strokeStyle='#3d7ea6';ctx.lineWidth=210;ctx.lineCap='round';ctx.beginPath();
+  for(let y=-100;y<=WORLD.h+100;y+=60){const x=riverX(y)-c.x;
+    y===-100?ctx.moveTo(x,y-c.y):ctx.lineTo(x,y-c.y);}ctx.stroke();
+  ctx.strokeStyle='#5aa7c7';ctx.lineWidth=170;ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=4;ctx.setLineDash([26,34]);
+  ctx.lineDashOffset=-t*40;ctx.stroke();ctx.setLineDash([]);
+  // stone bridge
+  const bx=riverX(650)-c.x,by=650-c.y;
+  ctx.fillStyle='#9a958a';ctx.fillRect(bx-280,by-34,560,68);
+  ctx.fillStyle='#b5b0a2';for(let i=0;i<12;i++)ctx.fillRect(bx-270+i*46,by-30,40,60);
+  ctx.fillStyle='#7d786c';ctx.fillRect(bx-280,by-42,560,10);ctx.fillRect(bx-280,by+32,560,10);
+  for(const f of flowers){const x=f.x-c.x,y=f.y-c.y;
+    if(x>-10&&x<W+10&&y>-10&&y<H+10){ctx.fillStyle=f.c;
+      ctx.beginPath();ctx.arc(x,y,3.4,0,7);ctx.fill();}}
+  // route to next shrine (dotted lantern trail)
+  const ns=nextShrine();
+  if(ns){ctx.strokeStyle='rgba(255,240,190,.9)';ctx.lineWidth=5;ctx.setLineDash([2,16]);
+    ctx.lineCap='round';ctx.beginPath();ctx.moveTo(P.x-c.x,P.y-c.y);
+    ctx.quadraticCurveTo((P.x+ns.x)/2-c.x,(P.y+ns.y)/2-c.y-120,ns.x-c.x,ns.y-c.y);
+    ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='#ffd166';ctx.beginPath();
+    ctx.arc(ns.x-c.x,ns.y-c.y-118+Math.sin(t*3)*7,11,0,7);ctx.fill();
+    ctx.fillStyle='#7a4a2b';ctx.font='bold 15px Georgia';ctx.textAlign='center';
+    ctx.fillText('▼',ns.x-c.x,ns.y-c.y-92+Math.sin(t*3)*7);}
+  const ents=[];
+  for(const h of houses)ents.push({y:h.y,f:()=>drawHouse(h,h.x-c.x,h.y-c.y)});
+  for(const tr of trees)ents.push({y:tr.y,f:()=>drawTree(tr.x-c.x,tr.y-c.y,tr.s,tr.pine)});
+  for(const r of rocks)ents.push({y:r.y,f:()=>{ctx.fillStyle='#8d8d84';
+    ctx.beginPath();ctx.ellipse(r.x-c.x,r.y-c.y,22*r.s,14*r.s,.4,0,7);ctx.fill();
+    ctx.fillStyle='#a9a99c';ctx.beginPath();
+    ctx.ellipse(r.x-c.x-6,r.y-c.y-6,12*r.s,8*r.s,.4,0,7);ctx.fill();}});
+  for(const s of shrines)ents.push({y:s.y+30,f:()=>drawShrine(s,s.x-c.x,s.y-c.y,t)});
+  for(const n of npcs)ents.push({y:n.y,f:()=>drawPerson(n.x-c.x,n.y-c.y,n.c,1,t*7+n.ph,false)});
+  // landmarks: windmill + lighthouse + tower
+  ents.push({y:560,f:()=>{const x=1050-c.x,y=520-c.y;
+    ctx.fillStyle='#e8dcc0';ctx.beginPath();ctx.moveTo(x-34,y+70);ctx.lineTo(x-16,y-70);
+    ctx.lineTo(x+16,y-70);ctx.lineTo(x+34,y+70);ctx.closePath();ctx.fill();
+    ctx.strokeStyle='#fff7dd';ctx.lineWidth=9;
+    for(let i=0;i<4;i++){const a=t*.7+i*Math.PI/2;ctx.beginPath();ctx.moveTo(x,y-70);
+      ctx.lineTo(x+Math.cos(a)*86,y-70+Math.sin(a)*86);ctx.stroke();}
+    label(x,y+104,'Windmill',16);}});
+  ents.push({y:380,f:()=>{const x=3220-c.x,y=300-c.y;
+    for(let i=0;i<5;i++){ctx.fillStyle=i%2?'#e8e3d5':'#c0392b';
+      ctx.fillRect(x-26+i*2,y+60-i*36,52-i*4,36);}
+    ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(x,y-128,15,0,7);ctx.fill();
+    ctx.fillStyle='rgba(255,220,130,.28)';ctx.beginPath();ctx.moveTo(x,y-128);
+    ctx.lineTo(x-330,y-190);ctx.lineTo(x-330,y-60);ctx.closePath();ctx.fill();
+    label(x,y+96,'Lighthouse',16);}});
+  ents.push({y:1980,f:()=>{const x=2750-c.x,y=1900-c.y;
+    ctx.fillStyle='#6e6259';ctx.fillRect(x-30,y-150,60,230);
+    ctx.fillStyle='#4a4038';ctx.beginPath();ctx.moveTo(x-44,y-150);ctx.lineTo(x,y-215);
+    ctx.lineTo(x+44,y-150);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#ffd166';ctx.fillRect(x-9,y-120,18,26);label(x,y+112,'Dawnspire Tower',16);}});
+  // ferry boat
+  const fx=riverX(ferry.t*WORLD.h)-c.x,fy=ferry.t*WORLD.h-c.y;
+  ents.push({y:fy+c.y,f:()=>{ctx.fillStyle='#7a4a2b';
+    ctx.beginPath();ctx.moveTo(fx-58,fy+16);ctx.lineTo(fx+58,fy+16);
+    ctx.lineTo(fx+38,fy+42);ctx.lineTo(fx-38,fy+42);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#a06a3c';ctx.fillRect(fx-50,fy+2,100,16);
+    ctx.strokeStyle='#5b3a24';ctx.lineWidth=5;ctx.beginPath();
+    ctx.moveTo(fx+34,fy+8);ctx.lineTo(fx+52,fy-56);ctx.stroke();
+    ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(fx+52,fy-62,9,0,7);ctx.fill();
+    label(fx,fy+72,'Ferry — E to board',15,'#dff3ff');}});
+  ents.push({y:P.y+1,f:()=>drawPerson(P.x-c.x,P.y-c.y,'#c0392b',P.face,P.step,true)});
+  ents.sort((a,b)=>a.y-b.y);
+  for(const e of ents)if(e.y-c.y>-260&&e.y-c.y<H+260)e.f();
+  for(const v of villages)label(v[0]-c.x,v[1]-c.y-330,v[2],22,'#fff3cf');
+  // fireflies
+  for(const f of flies)if(!f.got){const x=f.x-c.x+Math.sin(t*2+f.ph)*14,
+      y=f.y-c.y+Math.cos(t*1.7+f.ph)*10;
+    if(x>0&&x<W&&y>0&&y<H){ctx.fillStyle='rgba(255,240,160,'+(.5+.5*Math.sin(t*4+f.ph))+')';
+      ctx.beginPath();ctx.arc(x,y,3.6,0,7);ctx.fill();}}
+  // day/night tint
+  const night=Math.max(0,Math.sin((dayT-.72)*Math.PI*2))*.42;
+  if(night>0){ctx.fillStyle='rgba(16,24,64,'+night+')';ctx.fillRect(0,0,W,H);}
+  hud(t); if(mapOpen)drawMap(t);
+  if(won){ctx.fillStyle='rgba(20,26,18,.55)';ctx.fillRect(0,0,W,H);
+    label(W/2,H/2-30,'✦ THE ATLAS IS COMPLETE ✦',44,'#ffe9a8');
+    label(W/2,H/2+34,'12 shrines lit · '+fireflies+' fireflies gathered · dawn holds',22);}
+}
+function hud(t){
+  ctx.fillStyle='rgba(24,36,28,.78)';ctx.beginPath();ctx.roundRect(18,16,560,86,14);ctx.fill();
+  ctx.strokeStyle='#e9c46a';ctx.lineWidth=2;ctx.stroke();
+  ctx.fillStyle='#ffe9a8';ctx.font='bold 27px Georgia';ctx.textAlign='left';
+  ctx.fillText('The Lantern Atlas',38,52);
+  ctx.fillStyle='#fff7dd';ctx.font='19px Georgia';
+  const ns=nextShrine();
+  ctx.fillText('Task: light 12 shrines — '+lit+'/12'+(ns?' · next: '+ns.name+
+    ' ('+Math.round(Math.hypot(ns.x-P.x,ns.y-P.y)/10)+' paces)':' · complete!'),38,82);
+  ctx.fillStyle='rgba(24,36,28,.78)';ctx.beginPath();ctx.roundRect(18,H-58,760,42,12);ctx.fill();
+  ctx.fillStyle='#fff7dd';ctx.font='18px Georgia';
+  ctx.fillText('WASD walk · Shift run · E light shrine / board ferry · M atlas map · ✦ '+fireflies+' fireflies',36,H-30);
+  if(msgT>0)label(W/2,140,msg,21,'#ffe9a8');
+  // minimap
+  const mx=W-252,my=16,mw=234,mh=170,sx=mw/WORLD.w,sy=mh/WORLD.h;
+  ctx.fillStyle='rgba(238,230,200,.94)';ctx.beginPath();ctx.roundRect(mx,my,mw,mh,12);ctx.fill();
+  ctx.strokeStyle='#7a4a2b';ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle='#5aa7c7';ctx.lineWidth=9;ctx.beginPath();
+  for(let y=0;y<=WORLD.h;y+=120){const x=mx+riverX(y)*sx;
+    y===0?ctx.moveTo(x,my+y*sy):ctx.lineTo(x,my+y*sy);}ctx.stroke();
+  ctx.fillStyle='#3e7d44';for(let i=0;i<trees.length;i+=14){
+    ctx.beginPath();ctx.arc(mx+trees[i].x*sx,my+trees[i].y*sy,2.4,0,7);ctx.fill();}
+  const ns2=nextShrine();
+  if(ns2){ctx.strokeStyle='#c0392b';ctx.lineWidth=2.6;ctx.setLineDash([6,5]);
+    ctx.beginPath();ctx.moveTo(mx+P.x*sx,my+P.y*sy);
+    ctx.lineTo(mx+ns2.x*sx,my+ns2.y*sy);ctx.stroke();ctx.setLineDash([]);}
+  for(const s of shrines){ctx.fillStyle=s.lit?'#f4a900':'#8d8d84';
+    ctx.beginPath();ctx.arc(mx+s.x*sx,my+s.y*sy,s.lit?5:4,0,7);ctx.fill();
+    ctx.strokeStyle='#5b3a24';ctx.lineWidth=1;ctx.stroke();}
+  ctx.fillStyle='#c0392b';ctx.beginPath();ctx.arc(mx+P.x*sx,my+P.y*sy,6,0,7);ctx.fill();
+  ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
+  ctx.fillStyle='#5b3a24';ctx.font='bold 15px Georgia';ctx.textAlign='left';
+  ctx.fillText('ATLAS · N ↑',mx+10,my+20);
+}
+function drawMap(t){ctx.fillStyle='rgba(20,28,22,.72)';ctx.fillRect(0,0,W,H);
+  const mx=190,my=70,mw=900,mh=650,sx=mw/WORLD.w,sy=mh/WORLD.h;
+  ctx.fillStyle='#efe6c8';ctx.beginPath();ctx.roundRect(mx,my,mw,mh,18);ctx.fill();
+  ctx.strokeStyle='#7a4a2b';ctx.lineWidth=4;ctx.stroke();
+  ctx.strokeStyle='#5aa7c7';ctx.lineWidth=34;ctx.beginPath();
+  for(let y=0;y<=WORLD.h;y+=80){const x=mx+riverX(y)*sx;
+    y===0?ctx.moveTo(x,my+y*sy):ctx.lineTo(x,my+y*sy);}ctx.stroke();
+  ctx.fillStyle='#3e7d44';for(let i=0;i<trees.length;i+=5){
+    ctx.beginPath();ctx.arc(mx+trees[i].x*sx,my+trees[i].y*sy,4,0,7);ctx.fill();}
+  ctx.strokeStyle='#c0392b';ctx.lineWidth=3.4;ctx.setLineDash([10,8]);
+  ctx.beginPath();ctx.moveTo(mx+P.x*sx,my+P.y*sy);
+  const ns=nextShrine();if(ns)ctx.lineTo(mx+ns.x*sx,my+ns.y*sy);
+  ctx.stroke();ctx.setLineDash([]);
+  for(const v of villages)label(mx+v[0]*sx,my+v[1]*sy-16,v[2],19,'#5b3a24');
+  for(const l of landmarks)label(mx+l[0]*sx,my+l[1]*sy+34,l[2],16,'#33526b');
+  for(const s of shrines){ctx.fillStyle=s.lit?'#f4a900':'#8d8d84';
+    ctx.beginPath();ctx.arc(mx+s.x*sx,my+s.y*sy,9,0,7);ctx.fill();
+    ctx.strokeStyle='#5b3a24';ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle='#5b3a24';ctx.font='bold 14px Georgia';ctx.textAlign='center';
+    ctx.fillText(s.name,mx+s.x*sx,my+s.y*sy-15);}
+  ctx.fillStyle='#c0392b';ctx.beginPath();ctx.arc(mx+P.x*sx,my+P.y*sy,10,0,7);ctx.fill();
+  ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();
+  label(W/2,my+44,'THE LANTERN ATLAS — one world, no roads',30,'#5b3a24');
+  label(W/2,my+mh-18,'Dashed route: next shrine · gold: lit · grey: waiting · M to close',19,'#5b3a24');
+}
+// ---- screenshot presets (real game states) --------------------------------
+if(shot==='cover'){P.x=1120;P.y=860;shrines[0].lit=shrines[1].lit=true;lit=2;fireflies=7;say('Next: Stonebridge Shrine — follow the lantern trail.');}
+if(shot==='map'){P.x=1120;P.y=860;shrines[0].lit=shrines[1].lit=true;lit=2;mapOpen=true;}
+if(shot==='night'){P.x=2250;P.y=470;shrines.forEach((s,i)=>s.lit=i<6);lit=6;dayT=.86;fireflies=18;
+  say('Shrine of Emberfield lit — 6 of 12. The route redraws itself.');}
+if(shot==='ferry'){ferry.t=1050/WORLD.h;P.boat=true;P.x=riverX(1050);P.y=1050;
+  shrines.forEach((s,i)=>s.lit=i<4);lit=4;fireflies=11;
+  say('Aboard the ferry — crossing to Fox Hollow.');}
+requestAnimationFrame(update);
+</script></body></html>
